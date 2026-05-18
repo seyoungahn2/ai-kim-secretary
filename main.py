@@ -1,14 +1,13 @@
 import os
 import requests
 from fastapi import FastAPI, Request, BackgroundTasks
-import google.generativeai as genai
+from google import genai
 
 app = FastAPI()
 
-# 1. 제미나이 AI 두뇌 설정
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel('gemini-1.5-flash')
+# 1. 구글 최신 표준 클라이언트 설정 (GEMINI_API_KEY 환경변수를 자동으로 인식합니다)
+client = genai.Client()
+MODEL_NAME = 'gemini-2.0-flash'  # 초고속/고성능 최신 표준 모델로 업그레이드!
 
 # 2. AI김비서의 인격(프롬프트) 주입
 SYSTEM_PROMPT = """
@@ -18,13 +17,16 @@ SYSTEM_PROMPT = """
 """
 
 def process_gemini_and_callback(user_message: str, callback_url: str):
-    """백그라운드에서 제미나이 답변을 생성한 뒤 카카오톡으로 전달하는 함수 (5초 타임아웃 격파)"""
+    """백그라운드에서 제미나이 답변을 생성한 뒤 카카오톡으로 전달하는 함수"""
     try:
-        # 제미나이에게 물어보기
-        response = model.generate_content(f"{SYSTEM_PROMPT}\n\n유저 질문: {user_message}")
+        # 최신 구글 SDK 방식으로 호출
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=f"{SYSTEM_PROMPT}\n\n유저 질문: {user_message}"
+        )
         reply_text = response.text
 
-        # 카카오톡 템플릿 규격에 맞게 포장
+        # 카카오톡 템플릿 규격 포장
         kakao_response = {
             "version": "2.0",
             "template": {
@@ -38,13 +40,12 @@ def process_gemini_and_callback(user_message: str, callback_url: str):
             }
         }
 
-        # 카카오톡 서버로 답변 강제 배달
+        # 카카오톡 서버로 답변 배달
         requests.post(callback_url, json=kakao_response)
         print("카카오톡으로 답변 전달 완료!")
 
     except Exception as e:
         print(f"에러 발생: {e}")
-        # 에러 발생 시 사장님 안심시키는 멘트 발송
         error_response = {
             "version": "2.0",
             "template": {
@@ -61,17 +62,17 @@ async def chatbot_endpoint(request: Request, background_tasks: BackgroundTasks):
         user_message = body.get("userRequest", {}).get("utterance", "")
         callback_url = body.get("userRequest", {}).get("callbackUrl")
 
-        # 카카오톡에 콜백 주소가 있다면 (우회로 작동)
         if callback_url:
             background_tasks.add_task(process_gemini_and_callback, user_message, callback_url)
             return {
                 "version": "2.0",
                 "useCallback": True
             }
-        
-        # 콜백 주소가 없는 기본 상태일 때의 예외 처리
         else:
-            response = model.generate_content(f"{SYSTEM_PROMPT}\n\n유저 질문: {user_message}")
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=f"{SYSTEM_PROMPT}\n\n유저 질문: {user_message}"
+            )
             return {
                 "version": "2.0",
                 "template": {
