@@ -2,8 +2,8 @@ import os
 import requests
 from fastapi import FastAPI, Request, BackgroundTasks
 from google import genai
-from google.genai import types  # 최신 SDK의 설정 타입을 위해 임포트
-from google.genai.errors import APIError  # 구글 API 에러 처리를 위해 임포
+from google.genai import types
+from google.genai.errors import APIError
 
 app = FastAPI()
 
@@ -20,27 +20,26 @@ SYSTEM_PROMPT = """
 
 def process_gemini_and_callback(user_message: str, callback_url: str):
     """백그라운드에서 제미나이 답변을 생성한 뒤 카카오톡으로 전달하는 함수"""
-    reply_text = ""  # 🌟 [안전장치] 여기에 초기값을 먼저 선언해 줍니다!
+    reply_text = ""  # 안전장치 초기값 선언
 
     try:
-        # 개선 포인트 1: system_instruction을 config 인자로 분리 유입
+        # 구글 최신 표준 규격으로 답변 생성
         response = client.models.generate_content(
             model=MODEL_NAME,
             contents=user_message,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
-                temperature=0.7, # 답변의 창의성 조절 (필요시)
+                temperature=0.7,
             )
         )
         reply_text = response.text
 
-    # 개선 포인트 2: 구글 API 에러(특히 429 한도초과) 구체적 대응
     except APIError as e:
         print(f"구글 API 에러 발생: {e}")
         if e.code == 429:
             reply_text = "⚠️ 사장님, 현재 김비서에게 질문이 동시에 너무 많이 몰리고 있어요! 약 30초~1분 뒤에 다시 한 번만 말씀해주시겠어요? 🙇‍♂️"
         else:
-            reply_text = "😭 사장님, 시스템에 일시적인 시스템 오류가 발생했습니다. 잠시 후 다시 시도해주세요!"
+            reply_text = "😭 사장님, 시스템에 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요!"
             
     except Exception as e:
         print(f"일반 에러 발생: {e}")
@@ -61,7 +60,7 @@ def process_gemini_and_callback(user_message: str, callback_url: str):
     }
 
     try:
-        # 개선 포인트 4: 타임아웃(timeout=5) 설정으로 무한 대기 방지
+        # 타임아웃 5초 설정하여 카카오톡 서버로 답변 배달
         requests.post(callback_url, json=kakao_response, timeout=5)
         print("카카오톡으로 답변 전달 완료!")
     except Exception as kakao_err:
@@ -76,19 +75,28 @@ async def chatbot_endpoint(request: Request, background_tasks: BackgroundTasks):
         user_message = body.get("userRequest", {}).get("utterance", "")
         callback_url = body.get("userRequest", {}).get("callbackUrl")
 
-        # 카카오톡 챗봇 설정에서 '이 봇은 콜백을 사용합니다'가 켜져 있어야 callback_url이 들어옵니다.
+        # 1. 카카오 심사가 완료되어 콜백 주소가 들어올 때 (정석 모드)
         if callback_url:
             background_tasks.add_task(process_gemini_and_callback, user_message, callback_url)
             return {
                 "version": "2.0",
                 "useCallback": True
             }
+        
+        # 2. 임시 치트키 모드: 카카오 심사 대기 중이라 콜백 주소가 없을 때 실시간 답변
         else:
-            # 개선 포인트 3: 콜백이 없는 요청은 5초 타임아웃 리스크가 있으므로 경고 텍스트 반환
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=user_message,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.7,
+                )
+            )
             return {
                 "version": "2.0",
                 "template": {
-                    "outputs": [{"simpleText": {"text": "⚠️ 카카오톡 설정에서 '설정 > 전문 데이터 > Callback URL 사용'을 활성화해주세요!"}}]
+                    "outputs": [{"simpleText": {"text": response.text}}]
                 }
             }
             
